@@ -11,7 +11,11 @@ import pandas as pd
 
 
 def generate_prices(
-    n_days: int = 6500, seed: int = 0, ar_coef: float = 0.0, start: str = "2000-01-03"
+    n_days: int = 6500,
+    seed: int = 0,
+    ar_coef: float = 0.0,
+    start: str = "2000-01-03",
+    vol_levels: tuple[float, float] = (0.015, 0.035),
 ) -> pd.DataFrame:
     rng = np.random.default_rng(seed)
     idx = pd.bdate_range(start, periods=n_days)
@@ -20,7 +24,7 @@ def generate_prices(
     for t in range(n_days):
         if rng.random() < (0.01 if state == 0 else 0.04):
             state = 1 - state
-        vol[t] = (0.015, 0.035)[state]
+        vol[t] = vol_levels[state]
     eps = rng.standard_normal(n_days) * vol
 
     r = np.zeros(n_days)

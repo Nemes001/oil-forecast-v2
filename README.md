@@ -81,20 +81,101 @@ Any scaler/imputer must be created inside the model so it only sees training row
 
 ## Results
 
-## Results
+All numbers are out-of-sample, from walk-forward backtests on daily WTI front-month futures
+(`CL=F`) with an expanding window (5-year initial training, refit every 21 trading days). Scalers
+are fit inside each training fold only. Every configuration I ran is reported, not just the best.
 
-Walk-forward backtest on WTI (`CL=F`), 2000-2026, 5,277 out-of-sample days, 2 bps trading cost.
+### 1. Direction of daily returns: not predictable
+
+WTI-only features, 2000-2026, 5,277 out-of-sample days, 2 bps trading cost.
 Run with `python scripts/run_backtest.py --assets wti`.
 
-| model | rel_mae_vs_naive | r2_oos_vs_naive | dm_pvalue | dir_acc | sharpe | total_return |
+| model | rel. MAE vs naive | R² vs naive | DM p-value | directional acc. | Sharpe | total return |
 |---|---|---|---|---|---|---|
-| naive | 1.0000 | 0.0000 | | | | 0.00 |
-| hist_mean | 0.9996 | -0.0003 | 0.2441 | 0.5222 | -0.1267 | -0.67 |
-| last_return | 1.4393 | -1.0541 | 0.0000 | 0.4875 | -0.3617 | -0.96 |
-| ridge | 1.0036 | -0.0131 | 0.0521 | 0.5034 | -0.2084 | -0.84 |
-| buy_and_hold | | | | | 0.0697 | 0.83 |
+| naive ("tomorrow = today") | 1.0000 | 0.0000 | | | | |
+| hist_mean | 0.9996 | -0.0003 | 0.244 | 52.2% | -0.13 | -66.6% |
+| last_return | 1.4393 | -1.0541 | 0.000 | 48.8% | -0.36 | -95.6% |
+| ridge | 1.0036 | -0.0131 | 0.052 | 50.3% | -0.21 | -83.5% |
+| buy and hold | | | | | 0.07 | +82.9% |
 
-**Finding:** no model beats the naive "tomorrow = today" forecast on price-only WTI
-features, and none of the long/short strategies are profitable after costs. This is a
-common result for daily oil returns. Next steps target volatility and prediction
-intervals, where predictability is real.
+The naive forecast's next-day error is about $1.23 per barrel. No model beats it, and none of the
+long/short strategies is profitable after costs. The ridge strategy tracked buy-and-hold from
+roughly 2011 to 2019, then collapsed in the 2020 shock (see chart), so one summary number can hide
+a fragile strategy.
+
+![Week 1 report](docs/week1_report.png)
+
+### 2. Volatility: predictable, and mostly through OVX
+
+Target: log of realised volatility over the next 5 trading days. Benchmark: trailing 21-day
+volatility (`vol_hist21`). Cells show relative RMSE vs the benchmark (below 1 is better) with
+out-of-sample R² in brackets.
+
+| model | WTI features only (2000-2026) | + all assets (2007-2026) | + OVX only (2007-2026) |
+|---|---|---|---|
+| vol_mean (no conditioning) | 1.199 (-0.44) | 1.201 (-0.44) | 1.193 (-0.42) |
+| ewma94 | 0.991 (0.02) | 0.997 (0.01) | 0.998 (0.00) |
+| HAR | 0.947 (0.10) | 0.943 (0.11) | 0.943 (0.11) |
+| HistGradientBoosting | 0.920 (0.15) | **0.878 (0.23)** | **0.878 (0.23)** |
+
+Diebold-Mariano tests (squared error on log volatility) put HAR and the boosting model
+significantly ahead of the benchmark (p ≤ 0.0001) in every configuration. EWMA is statistically
+indistinguishable from it (p between 0.34 and 0.88).
+
+* Volatility is forecastable: ignoring recent volatility entirely (`vol_mean`) is about 20% worse.
+* Most of the signal is just recent volatility; HAR and boosting add a modest, significant edge.
+* OVX (crude oil's implied-volatility index) appears to account for the extra gain: OVX alone
+  matches all five extra assets, so Brent, the dollar, the S&P 500 and natural gas add essentially nothing.
+  HAR, which cannot use OVX, barely moves between the two test windows (0.947 vs 0.943), which
+  suggests the shorter window is not what drives the boosting improvement.
+* QLIKE is approximate for models that predict log volatility, because exponentiating a log-scale
+  forecast biases the variance forecast low, so QLIKE should not be used to rank HAR or boosting.
+
+### 3. Prediction intervals (90% target)
+
+Next-day return intervals centred on zero (the random-walk forecast from section 1) and scaled by
+a volatility forecast; the multiplier comes from rolling conformal calibration on past realised
+errors only. "Calm" and "turbulent" are the lowest and highest thirds of forecast volatility.
+
+| configuration | coverage | calm | turbulent | mean width | interval score |
+|---|---|---|---|---|---|
+| WTI only: fixed width | 89.3% | 92.7% | 84.7% | 0.0752 | 0.1152 |
+| WTI only: scaled by HAR | 89.9% | 88.1% | 91.7% | 0.0759 | 0.1038 |
+| WTI only: scaled by boosting | 89.8% | 88.7% | 89.3% | 0.0741 | 0.1022 |
+| 2007+, all assets: scaled by HAR | 90.1% | 87.5% | 92.6% | 0.0764 | 0.1048 |
+| 2007+, OVX: fixed width | 89.6% | 93.4% | 82.4% | 0.0739 | 0.1155 |
+| 2007+, OVX: scaled by boosting | 90.0% | 89.3% | 89.9% | 0.0737 | **0.1006** |
+
+A fixed-width band is too wide on calm days and too narrow on turbulent ones (roughly 82-85%
+coverage when it matters most). The volatility-scaled band keeps coverage close to 90% in both
+regimes at the same average width, for an interval score about 13% better.
+
+Example output (`reports/<run>/latest_forecast.json`, OVX + boosting, as of 2026-12-18): last
+close $80.32, 90% next-day price range $77.12 to $83.65. Different volatility models give daily
+volatility estimates between about 2.1% and 2.5% for the same day, so treat the range as
+approximate.
+
+### 4. Limitations
+
+* `CL=F` is a stitched futures series with jumps at contract rolls. The negative settlement on
+  2020-04-20 has no log return, so that day is dropped, and the equity curves skip that stretch.
+* The 5-day realised-volatility target uses only 5 close-to-close returns, so it is noisy and
+  caps achievable R².
+* The test windows differ between the "WTI only" (2000+) and "+ OVX" (2007+) runs because OVX
+  starts in 2007. Compare each run against its own benchmark, not across runs.
+* Boosting hyperparameters are fixed and conservative, not tuned; the three volatility
+  configurations and two interval scalers above are every variant I tried.
+* Conformal intervals cannot anticipate a sudden volatility spike; misses cluster right after
+  regime changes.
+* None of this is trading advice. The intervals describe uncertainty; they do not make direction
+  predictable.
+
+### Reproduce
+
+```bash
+python scripts/run_backtest.py --assets wti
+python scripts/run_volatility.py --assets wti --out reports/vol_wti
+python scripts/run_volatility.py --assets wti --sigma-model hgb_vol --out reports/vol_wti_hgb
+python scripts/run_volatility.py --out reports/vol_all
+python scripts/run_volatility.py --assets ovx --sigma-model hgb_vol --out reports/vol_ovx
+```
