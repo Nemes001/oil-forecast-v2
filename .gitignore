@@ -9,3 +9,7 @@ data/*.parquet
 data/*.csv
 reports/*
 !reports/.gitkeep
+
+# trained model artifacts are build outputs, not source
+artifacts/*
+!artifacts/.gitkeep

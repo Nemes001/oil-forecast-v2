@@ -66,19 +66,21 @@ def download_prices(
     start: str = "2000-01-01",
     end: str | None = None,
     tickers: dict[str, str] | None = None,
+    retries: int = 4,
+    backoff: float = 5.0,
 ) -> pd.DataFrame:
     """Download all tickers and align them onto the WTI trading calendar."""
     tickers = tickers or TICKERS
     if TARGET_ASSET not in tickers:
         raise ValueError(f"tickers must include '{TARGET_ASSET}'")
 
-    target = _download_one(tickers[TARGET_ASSET], start, end)
+    target = _download_one(tickers[TARGET_ASSET], start, end, retries, backoff)
     frame = pd.DataFrame({TARGET_ASSET: target})
     for name, ticker in tickers.items():
         if name == TARGET_ASSET:
             continue
         try:
-            series = _download_one(ticker, start, end)
+            series = _download_one(ticker, start, end, retries, backoff)
         except RuntimeError as exc:
             log.warning("skipping optional asset %s: %s", name, exc)
             continue
@@ -94,19 +96,37 @@ def load_prices(
     end: str | None = None,
     refresh: bool = False,
     tickers: dict[str, str] | None = None,
+    retries: int = 4,
+    backoff: float = 5.0,
 ) -> pd.DataFrame:
-    """Load prices from cache, or download (and cache) them."""
+    """Load prices from cache, or download (and cache) them.
+
+    Services should pass small ``retries``/``backoff`` so a data-provider outage cannot stall
+    startup. A refresh that comes back *worse* than the cache (missing columns, or older data)
+    is rejected and the cache is kept.
+    """
     cache = Path(cache_path)
     if cache.exists() and not refresh:
         log.info("loading cached prices from %s", cache)
         return pd.read_parquet(cache)
     try:
-        frame = download_prices(start=start, end=end, tickers=tickers)
+        frame = download_prices(
+            start=start, end=end, tickers=tickers, retries=retries, backoff=backoff
+        )
     except Exception as exc:
         if cache.exists():
             log.warning("refresh failed (%s); falling back to cache %s", exc, cache)
             return pd.read_parquet(cache)
         raise
+    if cache.exists():
+        old = pd.read_parquet(cache)
+        lost = set(old.columns) - set(frame.columns)
+        if lost or frame.index[-1] < old.index[-1]:
+            log.warning(
+                "refresh looks degraded (lost columns %s, newest %s vs cached %s); keeping cache",
+                sorted(lost), frame.index[-1].date(), old.index[-1].date(),
+            )
+            return old
     cache.parent.mkdir(parents=True, exist_ok=True)
     frame.to_parquet(cache)
     return frame

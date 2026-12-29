@@ -1,0 +1,13 @@
+# Runtime dependencies for the API image (no matplotlib/pytest/lightgbm needed to serve).
+# IMPORTANT: scikit-learn must match the version the model was trained with
+# (see "sklearn" in artifacts/vol_forecaster/metadata.json). Pin it here once you know it,
+# e.g.  scikit-learn==1.9.1
+numpy>=1.24
+pandas>=2.0
+scikit-learn>=1.3
+scipy>=1.10
+pyarrow>=14
+joblib>=1.3
+yfinance>=0.2.40
+fastapi>=0.110
+uvicorn>=0.29
