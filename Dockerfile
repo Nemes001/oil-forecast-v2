@@ -2,7 +2,7 @@
 # Run:    docker run --rm -p 7860:7860 oilfc-api
 # Needs, before building: artifacts/vol_forecaster/ (python scripts/train_forecaster.py)
 #                         data/prices.parquet        (created by any earlier backtest run)
-FROM python:3.12-slim
+FROM python:3.13-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \

@@ -47,10 +47,11 @@ AdminToken = Annotated[str | None, Header()]
 
 
 def create_app(
-    artifact_dir: str | Path,
+    artifact_dir: str | Path | Callable[[], Path],
     price_loader: PriceLoader,
     clock: Callable[[], datetime] = datetime.now,
     admin_token: str | None = None,
+    expected_sha256: str | None = None,
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -58,7 +59,9 @@ def create_app(
         app.state.forecaster = None
         app.state.prices = None
         try:
-            app.state.forecaster = VolForecaster.load(artifact_dir)
+            # a callable lets the real service fetch artifacts (e.g. from the Hub) at startup
+            path = artifact_dir() if callable(artifact_dir) else artifact_dir
+            app.state.forecaster = VolForecaster.load(path, expected_sha256=expected_sha256)
             trained_with = app.state.forecaster.metadata.get("sklearn")
             if trained_with != sklearn.__version__:
                 # pickled models can silently misbehave across scikit-learn versions
@@ -107,6 +110,7 @@ def create_app(
                 "trained_at", "data_start", "data_end", "n_train_rows", "n_calibration_scores",
                 "calibration_start", "calibration_end", "oilfc_version", "python", "sklearn",
             )},
+            model_sha256=m.get("model_sha256"),
         )
 
     @app.get("/forecast/latest", response_model=ForecastResponse)

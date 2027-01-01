@@ -83,25 +83,26 @@ Any scaler/imputer must be created inside the model so it only sees training row
 
 All numbers are out-of-sample, from walk-forward backtests on daily WTI front-month futures
 (`CL=F`) with an expanding window (5-year initial training, refit every 21 trading days). Scalers
-are fit inside each training fold only. Every configuration I ran is reported, not just the best.
+are fit inside each training fold only. Every configuration I ran is reported, not just the best. Sections were run on different dates, so each states its own data cutoff.
 
 ### 1. Direction of daily returns: not predictable
 
-WTI-only features, 2000-2026, 5,277 out-of-sample days, 2 bps trading cost.
-Run with `python scripts/run_backtest.py --assets wti`.
+WTI-only features, 2000-2026 (data through 2026-12-30), 5,285 out-of-sample days, 2 bps trading
+cost. Run with `python scripts/run_backtest.py --assets wti --models naive hist_mean last_return ridge hgb`.
 
 | model | rel. MAE vs naive | R² vs naive | DM p-value | directional acc. | Sharpe | total return |
 |---|---|---|---|---|---|---|
 | naive ("tomorrow = today") | 1.0000 | 0.0000 | | | | |
-| hist_mean | 0.9996 | -0.0003 | 0.244 | 52.2% | -0.13 | -66.6% |
-| last_return | 1.4393 | -1.0541 | 0.000 | 48.8% | -0.36 | -95.6% |
-| ridge | 1.0036 | -0.0131 | 0.052 | 50.3% | -0.21 | -83.5% |
-| buy and hold | | | | | 0.07 | +82.9% |
+| hist_mean | 0.9996 | -0.0003 | 0.245 | 52.2% | -0.13 | -66.5% |
+| last_return | 1.4391 | -1.0540 | 0.000 | 48.8% | -0.36 | -95.6% |
+| ridge | 1.0036 | -0.0130 | 0.053 | 50.3% | -0.20 | -82.4% |
+| gradient boosting (hgb) | 1.0086 | -0.0316 | 0.003 | 50.8% | -0.02 | -14.4% |
+| buy and hold | | | | | 0.07 | +83.6% |
 
-The naive forecast's next-day error is about $1.23 per barrel. No model beats it, and none of the
-long/short strategies is profitable after costs. The ridge strategy tracked buy-and-hold from
-roughly 2011 to 2019, then collapsed in the 2020 shock (see chart), so one summary number can hide
-a fragile strategy.
+The naive forecast's next-day error is about $1.23 per barrel. No model beats it. Gradient
+boosting is significantly *worse* than naive (p = 0.003): with this much noise, a more flexible
+model mostly fits the noise. Its smaller loss as a trading strategy is not evidence of skill:
+50.8% directional accuracy over about 5,300 days is close to a coin flip.
 
 ![Week 1 report](docs/week1_report.png)
 
@@ -117,6 +118,8 @@ out-of-sample R² in brackets.
 | ewma94 | 0.991 (0.02) | 0.997 (0.01) | 0.998 (0.00) |
 | HAR | 0.947 (0.10) | 0.943 (0.11) | 0.943 (0.11) |
 | HistGradientBoosting | 0.920 (0.15) | **0.878 (0.23)** | **0.878 (0.23)** |
+
+*Volatility results use price data through 2026-12-18.*
 
 Diebold-Mariano tests (squared error on log volatility) put HAR and the boosting model
 significantly ahead of the benchmark (p ≤ 0.0001) in every configuration. EWMA is statistically
@@ -145,6 +148,8 @@ errors only. "Calm" and "turbulent" are the lowest and highest thirds of forecas
 | 2007+, all assets: scaled by HAR | 90.1% | 87.5% | 92.6% | 0.0764 | 0.1048 |
 | 2007+, OVX: fixed width | 89.6% | 93.4% | 82.4% | 0.0739 | 0.1155 |
 | 2007+, OVX: scaled by boosting | 90.0% | 89.3% | 89.9% | 0.0737 | **0.1006** |
+
+*Interval results use price data through 2026-12-18.*
 
 A fixed-width band is too wide on calm days and too narrow on turbulent ones (roughly 82-85%
 coverage when it matters most). The volatility-scaled band keeps coverage close to 90% in both

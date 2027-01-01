@@ -54,6 +54,7 @@ class ModelInfo(BaseModel):
     oilfc_version: str
     python: str
     sklearn: str
+    model_sha256: str | None = Field(None, description="Fingerprint of the served model file")
 
 
 class RefreshResponse(BaseModel):

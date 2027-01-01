@@ -47,6 +47,9 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--alpha", type=float, default=0.10, help="0.10 -> 90%% intervals")
     ap.add_argument("--window", type=int, default=250, help="conformal calibration window")
     ap.add_argument("--out", default="reports/volatility")
+    ap.add_argument("--track", action="store_true", help="log this run to MLflow")
+    ap.add_argument("--experiment", default="oilfc-volatility")
+    ap.add_argument("--run-name", default=None)
     return ap.parse_args()
 
 
@@ -170,6 +173,28 @@ def main() -> None:
         }
         (out / "latest_forecast.json").write_text(json.dumps(latest, indent=2) + "\n")
         print("\nLATEST FORECAST\n" + json.dumps(latest, indent=2))
+    if args.track:
+        from oilfc.tracking import track_run
+
+        run_id = track_run(
+            experiment=args.experiment,
+            run_name=args.run_name or f"{args.sigma_model}-{'+'.join(args.assets or ['all'])}",
+            params={
+                "assets": args.assets or "all",
+                "horizon": args.horizon,
+                "initial_train": args.initial_train,
+                "refit_every": args.refit_every,
+                "vol_models": args.vol_models,
+                "sigma_model": args.sigma_model,
+                "alpha": args.alpha,
+                "conformal_window": args.window,
+                "synthetic": args.synthetic,
+            },
+            tables={"vol": vol_table, "intervals": int_table},
+            artifact_dir=out,
+            prices=prices,
+        )
+        print(f"logged to MLflow, run id {run_id}")
     print(f"\nreports written to {out}/")
 
 

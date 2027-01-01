@@ -42,6 +42,9 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--train-window", type=int, default=None, help="rolling window; default expanding")
     ap.add_argument("--cost-bps", type=float, default=2.0)
     ap.add_argument("--out", default="reports")
+    ap.add_argument("--track", action="store_true", help="log this run to MLflow")
+    ap.add_argument("--experiment", default="oilfc-returns")
+    ap.add_argument("--run-name", default=None)
     return ap.parse_args()
 
 
@@ -79,6 +82,27 @@ def main() -> None:
     plot_report(results, "naive", str(out / "report.png"), cost_bps=args.cost_bps)
 
     print("\n" + to_markdown(table))
+    if args.track:
+        from oilfc.tracking import track_run
+
+        run_id = track_run(
+            experiment=args.experiment,
+            run_name=args.run_name or "+".join(args.models),
+            params={
+                "assets": args.assets or "wti-only-or-all",
+                "models": args.models,
+                "horizon": args.horizon,
+                "initial_train": args.initial_train,
+                "refit_every": args.refit_every,
+                "train_window": args.train_window,
+                "cost_bps": args.cost_bps,
+                "synthetic": args.synthetic,
+            },
+            tables={"returns": table},
+            artifact_dir=out,
+            prices=prices,
+        )
+        print(f"logged to MLflow, run id {run_id}")
     print(f"\nreport written to {out}/")
 
 

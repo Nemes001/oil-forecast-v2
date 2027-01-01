@@ -13,3 +13,8 @@ reports/*
 # trained model artifacts are build outputs, not source
 artifacts/*
 !artifacts/.gitkeep
+
+# MLflow local tracking data
+mlflow.db
+mlruns/
+mlartifacts/

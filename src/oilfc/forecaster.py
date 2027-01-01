@@ -13,6 +13,7 @@ SECURITY: ``model.joblib`` is a pickle. Never load one from a source you do not 
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sys
 from dataclasses import asdict, dataclass
@@ -33,6 +34,15 @@ from oilfc.volforecast import build_vol_dataset, latest_features
 
 TRADING_DAYS = 252
 _MODEL_FILE, _SCORES_FILE, _META_FILE = "model.joblib", "calibration.npy", "metadata.json"
+
+
+def file_sha256(path: str | Path) -> str:
+    """SHA-256 fingerprint of a file, read in chunks."""
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
 
 
 @dataclass(frozen=True)
@@ -148,17 +158,36 @@ class VolForecaster:
         out = Path(directory)
         out.mkdir(parents=True, exist_ok=True)
         joblib.dump(self.model, out / _MODEL_FILE)
+        self.metadata["model_sha256"] = file_sha256(out / _MODEL_FILE)
         np.save(out / _SCORES_FILE, self.scores)
         (out / _META_FILE).write_text(json.dumps(self.metadata, indent=2) + "\n")
         return out
 
     @classmethod
-    def load(cls, directory: str | Path) -> VolForecaster:
+    def load(
+        cls, directory: str | Path, expected_sha256: str | None = None
+    ) -> VolForecaster:
+        """Load artifacts. ``expected_sha256`` is the fingerprint you PINNED out-of-band.
+
+        Two different checks happen before the pickle is touched:
+        * integrity: the file matches the hash recorded in metadata.json (catches corruption),
+        * authenticity: the file matches the hash you pinned (catches a swapped file; the
+          metadata alone cannot, because an attacker who replaces the model replaces it too).
+        """
         d = Path(directory)
         for name in (_MODEL_FILE, _SCORES_FILE, _META_FILE):
             if not (d / name).exists():
                 raise FileNotFoundError(f"missing artifact: {d / name}")
         metadata = json.loads((d / _META_FILE).read_text())
+        actual = file_sha256(d / _MODEL_FILE)
+        recorded = metadata.get("model_sha256")  # absent in artifacts from older versions
+        if recorded is not None and recorded != actual:
+            raise ValueError("model.joblib does not match metadata.json (corrupt download?)")
+        if expected_sha256 is not None and expected_sha256.strip().lower() != actual:
+            raise ValueError(
+                f"model.joblib sha256 {actual[:12]}... does not match the pinned value; "
+                "refusing to load it"
+            )
         cfg = metadata["config"]
         config = ForecasterConfig(**{**cfg, "assets": tuple(cfg["assets"]) or None})
         return cls(

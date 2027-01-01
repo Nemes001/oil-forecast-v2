@@ -1,0 +1,40 @@
+# Image for hosted deployment (e.g. a Hugging Face Docker Space): the model is NOT baked in;
+# it is downloaded from the Hub at startup, pinned by revision and sha256.
+#
+#   docker build -f Dockerfile.hub -t oilfc-api-hub .
+#   docker run --rm -p 7860:7860 \
+#     -e OILFC_HF_REPO=Nemes001/oilfc-vol-forecaster \
+#     -e OILFC_HF_REVISION=<commit id from publish_model.py> \
+#     -e OILFC_MODEL_SHA256=<sha256 from publish_model.py> \
+#     -e HF_TOKEN=<read token, only if the repo is private> \
+#     oilfc-api-hub
+FROM python:3.13-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1
+
+WORKDIR /app
+
+COPY requirements-serve.txt .
+RUN pip install -r requirements-serve.txt
+
+COPY pyproject.toml README.md ./
+COPY src ./src
+RUN pip install --no-deps .
+
+# only the price snapshot is baked in (offline fallback); the model comes from the Hub
+COPY data/prices.parquet ./data/prices.parquet
+
+RUN useradd --create-home app && chown -R app:app /app
+USER app
+
+ENV OILFC_PRICES_PATH=/app/data/prices.parquet \
+    PORT=7860 \
+    HF_HOME=/home/app/.cache/huggingface
+EXPOSE 7860
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 \
+  CMD python -c "import os, urllib.request as u; u.urlopen('http://127.0.0.1:%s/health' % os.environ.get('PORT', '7860'))"
+
+CMD uvicorn oilfc.api.main:app --host 0.0.0.0 --port ${PORT}

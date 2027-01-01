@@ -4,10 +4,11 @@
 # e.g.  scikit-learn==1.9.1
 numpy>=1.24
 pandas>=2.0
-scikit-learn>=1.3
+scikit-learn==1.10.0
 scipy>=1.10
 pyarrow>=14
 joblib>=1.3
 yfinance>=0.2.40
 fastapi>=0.110
 uvicorn>=0.29
+huggingface_hub>=0.23

@@ -9,6 +9,6 @@ jobs:
         with:
           python-version: "3.11"
           cache: pip
-      - run: pip install -e ".[dev,boost,serve]"
+      - run: pip install -e ".[dev,boost,serve,track,hub]"
       - run: ruff check .
       - run: pytest -q
