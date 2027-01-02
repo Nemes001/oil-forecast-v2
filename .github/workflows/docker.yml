@@ -1,0 +1,66 @@
+name: docker
+
+# Builds both images and smoke-tests them, so the Dockerfiles are checked on every push
+# without needing Docker on a laptop.
+#
+# Your real price data and trained model are git-ignored, so CI makes small throwaway ones from
+# synthetic data. This proves the images build, start and serve; it does not test real data or
+# the private Hub download (that needs a token).
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  images:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+
+      - name: Install the project (needed only to create the throwaway inputs)
+        run: pip install -e ".[serve]"
+
+      - name: Create throwaway price snapshot and model
+        run: |
+          python -c "from oilfc.synthetic import generate_prices; generate_prices().to_parquet('data/prices.parquet')"
+          python scripts/train_forecaster.py --synthetic --sigma-model har --out artifacts/vol_forecaster
+
+      - name: Build the image with the model baked in
+        run: docker build -t oilfc-api .
+
+      - name: Run it and call the API
+        run: |
+          docker run -d --name api -p 7860:7860 oilfc-api
+          for i in $(seq 1 60); do curl -fsS localhost:7860/health >/dev/null 2>&1 && break; sleep 2; done
+          # no pipes into grep -q: with pipefail, grep exiting early can make curl look failed
+          health=$(curl -fsS localhost:7860/health); echo "$health"
+          grep -q '"model_loaded":true' <<< "$health"
+          forecast=$(curl -fsS localhost:7860/forecast/latest)
+          grep -q '"next_day_interval"' <<< "$forecast"
+          model=$(curl -fsS localhost:7860/model)
+          grep -q '"model_sha256"' <<< "$model"
+          test "$(curl -s -o /dev/null -w '%{http_code}' 'localhost:7860/forecast/latest?alpha=0.9')" = "422"
+
+      - name: Build the Hub image (no model inside)
+        run: docker build -f Dockerfile.hub -t oilfc-api-hub .
+
+      - name: Hub image starts and degrades safely with no model configured
+        run: |
+          docker run -d --name hub -p 7861:7860 oilfc-api-hub
+          for i in $(seq 1 60); do curl -fsS localhost:7861/health >/dev/null 2>&1 && break; sleep 2; done
+          health=$(curl -fsS localhost:7861/health); echo "$health"
+          grep -q '"model_loaded":false' <<< "$health"
+          test "$(curl -s -o /dev/null -w '%{http_code}' localhost:7861/forecast/latest)" = "503"
+
+      - name: Show container logs if anything failed
+        if: failure()
+        run: |
+          docker logs api || true
+          docker logs hub || true
